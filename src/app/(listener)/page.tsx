@@ -53,6 +53,51 @@ function formatDuration(seconds: number | null) {
   return `${minutes}:${String(remainder).padStart(2, "0")}`;
 }
 
+function InterfaceIcon({
+  name,
+  size = 18,
+}: {
+  name: "play" | "arrow-up-right" | "music-note";
+  size?: number;
+}) {
+  const shared = {
+    width: size,
+    height: size,
+    viewBox: "0 0 24 24",
+    fill: "none",
+    stroke: "currentColor",
+    strokeWidth: 1.8,
+    strokeLinecap: "round" as const,
+    strokeLinejoin: "round" as const,
+    "aria-hidden": true as const,
+    focusable: false as const,
+  };
+
+  if (name === "play") {
+    return (
+      <svg {...shared}>
+        <path d="M9 5.5v13l10-6.5-10-6.5Z" fill="currentColor" stroke="none" />
+      </svg>
+    );
+  }
+
+  if (name === "arrow-up-right") {
+    return (
+      <svg {...shared}>
+        <path d="M7 17 17 7M8 7h9v9" />
+      </svg>
+    );
+  }
+
+  return (
+    <svg {...shared}>
+      <path d="M9 18V5l11-2v13" />
+      <circle cx="6" cy="18" r="3" />
+      <circle cx="17" cy="16" r="3" />
+    </svg>
+  );
+}
+
 export default function HomePage() {
   const supabase = createClient();
   const [releases, setReleases] = useState<Release[]>([]);
@@ -206,7 +251,7 @@ export default function HomePage() {
               href="#releases"
               className="inline-flex mt-10 bg-[#0F6B60] text-[#FFF4E8] rounded-full px-8 py-4 text-sm hover:bg-[#E76F51] transition"
             >
-              Discover our music <span className="ml-4">↗</span>
+              Discover our music <span className="ml-4 inline-flex"><InterfaceIcon name="arrow-up-right" size={16} /></span>
             </a>
           </div>
 
@@ -292,7 +337,7 @@ export default function HomePage() {
                       disabled={!featuredRelease.release_tracks[0].public_audio_path}
                       className="mt-6 inline-flex min-h-11 w-fit items-center gap-3 rounded-full bg-[#FFF4E8] px-7 py-3 text-sm font-semibold text-[#0F6B60] transition-colors hover:bg-[#F7B08A] disabled:cursor-not-allowed disabled:opacity-50"
                     >
-                      <span aria-hidden="true">▶</span> Play release
+                      <InterfaceIcon name="play" size={16} /> Play release
                     </button>
                   )}
                   <div className="mt-6 flex items-center gap-3">
@@ -355,7 +400,7 @@ export default function HomePage() {
             ) : releases.length === 0 ? (
               <div className="border-y border-[#5FA8A0]/30 py-16 text-center">
                 <div className="w-14 h-14 rounded-full bg-[#5FA8A0]/15 flex items-center justify-center mx-auto mb-5">
-                  <span className="text-2xl text-[#0F6B60]">♫</span>
+                  <InterfaceIcon name="music-note" size={25} />
                 </div>
                 <h4 className="font-serif text-2xl text-[#0F6B60]">The collection is growing.</h4>
                 <p className="mt-3 text-sm text-[#467D73]">Officially published songs will appear here.</p>
@@ -400,9 +445,9 @@ export default function HomePage() {
                                 onClick={() => playTrack(release, track)}
                                 disabled={!track.public_audio_path}
                                 aria-label={`Play ${track.title}`}
-                                className="h-10 w-10 shrink-0 rounded-full bg-[#0F6B60] text-[#FFF4E8] transition hover:bg-[#E76F51] disabled:cursor-not-allowed disabled:opacity-40"
+                                className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#0F6B60] text-[#FFF4E8] transition hover:bg-[#E76F51] disabled:cursor-not-allowed disabled:opacity-40"
                               >
-                                ▶
+                                <InterfaceIcon name="play" size={18} />
                               </button>
                             </div>
                           ))}
@@ -445,7 +490,7 @@ export default function HomePage() {
               </div>
               <div className="flex justify-between items-center py-5 border-b border-[#5FA8A0]/40">
                 <p className="text-sm text-[#467D73]">{artist.description}</p>
-                <span className="text-[#E76F51] group-hover:translate-x-1 transition">↗</span>
+                <span className="inline-flex text-[#E76F51] transition-transform group-hover:translate-x-1"><InterfaceIcon name="arrow-up-right" size={18} /></span>
               </div>
             </article>
           ))}

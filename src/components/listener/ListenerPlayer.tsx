@@ -309,7 +309,19 @@ export default function ListenerPlayer() {
                 aria-label="Minimize player"
                 className="flex h-11 w-11 items-center justify-center rounded-full text-2xl text-[#0F6B60] hover:bg-[#5FA8A0]/15"
               >
-                ×
+                <svg
+                  width="20"
+                  height="20"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.8"
+                  strokeLinecap="round"
+                  aria-hidden="true"
+                  focusable="false"
+                >
+                  <path d="m6 6 12 12M18 6 6 18" />
+                </svg>
               </button>
             </div>
 
