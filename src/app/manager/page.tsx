@@ -8,18 +8,18 @@ const navigation = [
   {
     label: "WORKSPACE",
     items: [
-      { icon: "⌂", name: "Dashboard", href: "/" },
-      { icon: "♙", name: "Artists", href: "/#artists" },
-      { icon: "♫", name: "Song Library", href: "/songs" },
-      { icon: "✎", name: "Song Creation", href: "/create-song" },
-      { icon: "▷", name: "Music Player", href: "/music-player" },
+      { icon: "⌂", name: "Dashboard", href: "/manager" },
+      { icon: "♙", name: "Artists", href: "/manager#artists" },
+      { icon: "♫", name: "Song Library", href: "/manager/songs" },
+      { icon: "✎", name: "Song Creation", href: "/manager/create-song" },
+      { icon: "▷", name: "Music Player", href: "/manager/music-player" },
     ],
   },
   {
     label: "MANAGEMENT",
     items: [
-      { icon: "▦", name: "Releases", href: null },
-      { icon: "✿", name: "Visuals", href: "/artwork" },
+      {icon:"▦", name:"Releases", href:"/manager/releases"},
+      { icon: "✿", name: "Visuals", href: "/manager/artwork" },
       { icon: "▤", name: "Products", href: null },
       { icon: "◇", name: "Projects", href: null },
     ],
@@ -545,7 +545,7 @@ export default async function Home() {
               </h3>
             </div>
             <Link
-              href="/songs"
+              href="/manager/songs"
               className="text-xs font-medium text-[#527D70] hover:underline"
             >
               View all →

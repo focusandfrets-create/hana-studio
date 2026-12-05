@@ -36,9 +36,17 @@ export async function proxy(request: NextRequest) {
     data: { user },
   } = await supabase.auth.getUser();
 
-  const isLoginPage = request.nextUrl.pathname === "/login";
+  const pathname = request.nextUrl.pathname;
 
-  if (!user && !isLoginPage) {
+  const isPublicRoute =
+    pathname === "/" ||
+    pathname === "/login" ||
+    pathname === "/listen" ||
+    pathname.startsWith("/listen/");
+
+  const isLoginPage = pathname === "/login";
+
+  if (!user && !isPublicRoute) {
     const redirectUrl = request.nextUrl.clone();
     redirectUrl.pathname = "/login";
     redirectUrl.search = "";
@@ -54,7 +62,8 @@ export async function proxy(request: NextRequest) {
 
   if (user && isLoginPage) {
     const redirectUrl = request.nextUrl.clone();
-    redirectUrl.pathname = "/";
+    redirectUrl.pathname = "/manager";
+    redirectUrl.search = "";
 
     const redirectResponse = NextResponse.redirect(redirectUrl);
 

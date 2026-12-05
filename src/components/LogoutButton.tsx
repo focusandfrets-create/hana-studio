@@ -21,7 +21,7 @@ export default function LogoutButton() {
       return;
     }
 
-    router.replace("/login");
+    router.replace("/");
     router.refresh();
   }
 

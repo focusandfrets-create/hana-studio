@@ -1,7 +1,7 @@
+
 import type { Metadata } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
 import "./globals.css";
-import { MusicPlayerProvider } from "@/components/MusicPlayerProvider";
 
 const geistSans = Geist({
   variable: "--font-geist-sans",
@@ -18,14 +18,16 @@ export const metadata: Metadata = {
   description: "A creative home for music, stories and imagination.",
 };
 
-export default function RootLayout({ children }: LayoutProps<"/">) {
+export default function RootLayout({
+  children,
+}: LayoutProps<"/">) {
   return (
     <html
       lang="en"
       className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}
     >
       <body className="min-h-full flex flex-col pb-24">
-        <MusicPlayerProvider>{children}</MusicPlayerProvider>
+        {children}
       </body>
     </html>
   );
