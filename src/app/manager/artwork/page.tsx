@@ -65,6 +65,15 @@ export default function ArtworkLibraryPage() {
   const [artworkTags, setArtworkTags] = useState("");
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
 
+  const [editingArtwork, setEditingArtwork] = useState<Artwork | null>(null);
+  const [editTitle, setEditTitle] = useState("");
+  const [editDescription, setEditDescription] = useState("");
+  const [editCollection, setEditCollection] = useState("");
+  const [editTags, setEditTags] = useState("");
+  const [replacementFile, setReplacementFile] = useState<File | null>(null);
+  const [savingArtwork, setSavingArtwork] = useState(false);
+  const [deletingArtworkId, setDeletingArtworkId] = useState<string | null>(null);
+
   const loadLibrary = useCallback(async () => {
     setLoading(true);
     setMessage("");
@@ -241,6 +250,199 @@ export default function ArtworkLibraryPage() {
     setUploading(false);
   }
 
+  function startEditingArtwork(artwork: Artwork) {
+    setEditingArtwork(artwork);
+    setEditTitle(artwork.title);
+    setEditDescription(artwork.description ?? "");
+    setEditCollection(artwork.collection_id ?? "");
+    setEditTags((artwork.tags ?? []).join(", "));
+    setReplacementFile(null);
+    setMessage("");
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+
+  async function saveArtworkChanges() {
+    if (!editingArtwork) return;
+
+    const title = editTitle.trim();
+    if (!title) {
+      setMessage("Please enter an artwork title.");
+      return;
+    }
+
+    if (replacementFile && !replacementFile.type.startsWith("image/")) {
+      setMessage("Please choose an image file.");
+      return;
+    }
+
+    if (replacementFile && replacementFile.size > 20 * 1024 * 1024) {
+      setMessage("This image is larger than 20 MB. Please choose a smaller file.");
+      return;
+    }
+
+    setSavingArtwork(true);
+    setMessage("");
+
+    let newStoragePath: string | null = null;
+
+    if (replacementFile) {
+      const safeFileName = replacementFile.name.replace(/[^a-zA-Z0-9._-]/g, "_");
+      newStoragePath = `library/${Date.now()}-${safeFileName}`;
+
+      const { error: uploadError } = await supabase.storage
+        .from("artwork")
+        .upload(newStoragePath, replacementFile, {
+          cacheControl: "3600",
+          upsert: false,
+          contentType: replacementFile.type,
+        });
+
+      if (uploadError) {
+        console.error("Artwork replacement upload error:", uploadError);
+        setMessage(`Could not upload the replacement image: ${uploadError.message}`);
+        setSavingArtwork(false);
+        return;
+      }
+    }
+
+    const tags = editTags
+      .split(",")
+      .map((tag) => tag.trim())
+      .filter(Boolean);
+
+    const updates: {
+      title: string;
+      description: string | null;
+      collection_id: string | null;
+      tags: string[];
+      image_path?: string;
+    } = {
+      title,
+      description: editDescription.trim() || null,
+      collection_id: editCollection || null,
+      tags,
+    };
+
+    if (newStoragePath) updates.image_path = newStoragePath;
+
+    const { error: updateError } = await supabase
+      .from("artworks")
+      .update(updates)
+      .eq("id", editingArtwork.id);
+
+    if (updateError) {
+      console.error("Artwork update error:", updateError);
+
+      if (newStoragePath) {
+        await supabase.storage.from("artwork").remove([newStoragePath]);
+      }
+
+      setMessage(`Could not save artwork changes: ${updateError.message}`);
+      setSavingArtwork(false);
+      return;
+    }
+
+    setEditingArtwork(null);
+    setReplacementFile(null);
+    setMessage(
+      replacementFile
+        ? "Artwork details and image updated successfully."
+        : "Artwork details updated successfully."
+    );
+    await loadLibrary();
+    setSavingArtwork(false);
+  }
+
+  async function deleteArtwork(artwork: Artwork) {
+    const confirmed = window.confirm(
+      `Delete “${artwork.title}” from your Artwork Library? This cannot be undone.`
+    );
+    if (!confirmed) return;
+
+    setDeletingArtworkId(artwork.id);
+    setMessage("");
+
+    // Do not remove artwork that is still assigned to a song.
+    const { data: linkedSongs, error: songCheckError } = await supabase
+      .from("songs")
+      .select("id, title")
+      .eq("artwork_id", artwork.id)
+      .limit(5);
+
+    if (songCheckError) {
+      console.error("Artwork usage check failed:", songCheckError);
+      setMessage(`Could not check whether this artwork is in use: ${songCheckError.message}`);
+      setDeletingArtworkId(null);
+      return;
+    }
+
+    if (linkedSongs && linkedSongs.length > 0) {
+      const songNames = linkedSongs.map((song) => song.title).join(", ");
+      setMessage(
+        `This artwork is still assigned to ${songNames}${linkedSongs.length === 5 ? " and possibly other songs" : ""}. Change or remove those song links before deleting it.`
+      );
+      setDeletingArtworkId(null);
+      return;
+    }
+
+    // Also protect release drafts that still point to this private artwork path.
+    const { data: linkedReleases, error: releaseCheckError } = await supabase
+      .from("published_releases")
+      .select("id, title")
+      .eq("artwork_path", artwork.image_path)
+      .limit(5);
+
+    if (releaseCheckError) {
+      console.error("Artwork release usage check failed:", releaseCheckError);
+      setMessage(`Could not check whether a release uses this artwork: ${releaseCheckError.message}`);
+      setDeletingArtworkId(null);
+      return;
+    }
+
+    if (linkedReleases && linkedReleases.length > 0) {
+      const releaseNames = linkedReleases.map((release) => release.title).join(", ");
+      setMessage(
+        `This artwork is still used by ${releaseNames}. Update those releases before deleting it.`
+      );
+      setDeletingArtworkId(null);
+      return;
+    }
+
+    const { error: deleteRecordError } = await supabase
+      .from("artworks")
+      .delete()
+      .eq("id", artwork.id);
+
+    if (deleteRecordError) {
+      console.error("Artwork record deletion failed:", deleteRecordError);
+      setMessage(`Could not delete this artwork: ${deleteRecordError.message}`);
+      setDeletingArtworkId(null);
+      return;
+    }
+
+    // The database record is now gone. Remove the private storage object too.
+    const { error: storageDeleteError } = await supabase.storage
+      .from("artwork")
+      .remove([artwork.image_path]);
+
+    if (storageDeleteError) {
+      console.error("Artwork storage cleanup failed:", storageDeleteError);
+      setMessage(
+        `The artwork record was deleted, but its stored image could not be removed: ${storageDeleteError.message}`
+      );
+    } else {
+      setMessage("Artwork deleted successfully.");
+    }
+
+    if (editingArtwork?.id === artwork.id) {
+      setEditingArtwork(null);
+      setReplacementFile(null);
+    }
+
+    await loadLibrary();
+    setDeletingArtworkId(null);
+  }
+
   function openCollection(collectionId: string | null) {
     setActiveCollection(collectionId);
     window.scrollTo({ top: 0, behavior: "smooth" });
@@ -300,6 +502,116 @@ export default function ArtworkLibraryPage() {
           <div className="mb-6 rounded-xl border border-[#dce7df] bg-[#eaf2eb] px-4 py-3 text-sm text-[#315d48]">
             {message}
           </div>
+        )}
+
+        {editingArtwork && (
+          <section className="mb-7 rounded-2xl border border-[#cbdccf] bg-white p-6 shadow-sm md:p-7">
+            <div className="mb-5 flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <p className="text-xs font-semibold uppercase tracking-[0.18em] text-[#829787]">
+                  EDIT VISUAL ARCHIVE
+                </p>
+                <h2 className="mt-1 text-xl font-semibold text-[#315d48]">
+                  Edit artwork
+                </h2>
+                <p className="mt-1 text-sm text-[#829787]">
+                  Update its details or replace the image. Existing song links remain connected.
+                </p>
+              </div>
+              {editingArtwork.imageUrl && (
+                <img
+                  src={editingArtwork.imageUrl}
+                  alt={editingArtwork.title}
+                  className="h-20 w-20 rounded-xl border border-[#e1eae2] object-cover"
+                />
+              )}
+            </div>
+
+            <div className="grid gap-4 md:grid-cols-2">
+              <div>
+                <label className={labelClass}>Artwork title</label>
+                <input
+                  className={inputClass}
+                  value={editTitle}
+                  onChange={(event) => setEditTitle(event.target.value)}
+                  placeholder="Artwork title"
+                />
+              </div>
+              <div>
+                <label className={labelClass}>Collection</label>
+                <select
+                  className={inputClass}
+                  value={editCollection}
+                  onChange={(event) => setEditCollection(event.target.value)}
+                >
+                  <option value="">No collection / Standalone</option>
+                  {collections.map((collection) => (
+                    <option key={collection.id} value={collection.id}>
+                      {collection.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="md:col-span-2">
+                <label className={labelClass}>Description</label>
+                <textarea
+                  className={inputClass}
+                  rows={3}
+                  value={editDescription}
+                  onChange={(event) => setEditDescription(event.target.value)}
+                  placeholder="Describe the artwork..."
+                />
+              </div>
+              <div className="md:col-span-2">
+                <label className={labelClass}>Tags</label>
+                <input
+                  className={inputClass}
+                  value={editTags}
+                  onChange={(event) => setEditTags(event.target.value)}
+                  placeholder="Separate tags with commas"
+                />
+              </div>
+              <div className="md:col-span-2">
+                <label className={labelClass}>Replace image (optional)</label>
+                <input
+                  type="file"
+                  accept="image/*"
+                  onChange={(event) => setReplacementFile(event.target.files?.[0] ?? null)}
+                  className="block w-full rounded-xl border border-dashed border-[#b9cdbd] bg-[#f7faf6] px-4 py-3 text-sm text-[#496454] file:mr-4 file:rounded-lg file:border-0 file:bg-[#e5eee6] file:px-3 file:py-2 file:text-sm file:font-medium file:text-[#315d48]"
+                />
+                <p className="mt-1 text-xs text-[#91a497]">
+                  Leave this empty to keep the current image. Maximum 20 MB.
+                </p>
+                {replacementFile && (
+                  <p className="mt-2 text-xs text-[#315d48]">
+                    Selected: {replacementFile.name}
+                  </p>
+                )}
+              </div>
+            </div>
+
+            <div className="mt-5 flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => void saveArtworkChanges()}
+                disabled={savingArtwork}
+                className="rounded-xl bg-[#315d48] px-5 py-3 text-sm font-medium text-white disabled:opacity-60"
+              >
+                {savingArtwork ? "Saving..." : "Save Changes"}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setEditingArtwork(null);
+                  setReplacementFile(null);
+                }}
+                disabled={savingArtwork}
+                className="rounded-xl border border-[#dce7df] px-5 py-3 text-sm text-[#607968] disabled:opacity-60"
+              >
+                Cancel
+              </button>
+            </div>
+          </section>
         )}
 
         {showCollectionForm && (
@@ -672,6 +984,23 @@ export default function ArtworkLibraryPage() {
                         ))}
                       </div>
                     )}
+                    <div className="mt-3 grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        onClick={() => startEditingArtwork(artwork)}
+                        className="inline-flex w-full items-center justify-center rounded-lg border border-[#cbdccf] px-3 py-2 text-xs font-medium text-[#315d48] transition hover:bg-[#eef5ef]"
+                      >
+                        Edit
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void deleteArtwork(artwork)}
+                        disabled={deletingArtworkId === artwork.id}
+                        className="inline-flex w-full items-center justify-center rounded-lg border border-[#e7c9c2] px-3 py-2 text-xs font-medium text-[#a34f43] transition hover:bg-[#fbefec] disabled:cursor-not-allowed disabled:opacity-50"
+                      >
+                        {deletingArtworkId === artwork.id ? "Deleting..." : "Delete"}
+                      </button>
+                    </div>
                   </div>
                 </article>
               ))}

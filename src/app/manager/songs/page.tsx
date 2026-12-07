@@ -167,11 +167,20 @@ export default function SongLibraryPage() {
               </p>
             </div>
 
-            <div className="rounded-2xl border border-[#DDE2D6] bg-white px-5 py-3">
-              <p className="text-xs text-[#89936B]">TOTAL SONGS</p>
-              <p className="mt-1 text-2xl font-semibold">
-                {songs.length.toString().padStart(2, "0")}
-              </p>
+            <div className="flex items-center gap-3">
+              <Link
+                href="/manager/create-song"
+                className="inline-flex items-center justify-center rounded-xl border border-[#0F6B60] bg-[#0F6B60] px-5 py-3 text-sm font-semibold tracking-wide !text-[#FFF4E8] shadow-md transition hover:bg-[#0B574E] hover:shadow-lg focus:outline-none focus:ring-2 focus:ring-[#5FA8A0] focus:ring-offset-2"
+              >
+                <span aria-hidden="true" className="mr-2 text-lg leading-none">+</span>
+                Add New Song
+              </Link>
+              <div className="rounded-2xl border border-[#DDE2D6] bg-white px-5 py-3">
+                <p className="text-xs text-[#89936B]">TOTAL SONGS</p>
+                <p className="mt-1 text-2xl font-semibold">
+                  {songs.length.toString().padStart(2, "0")}
+                </p>
+              </div>
             </div>
           </div>
         </header>

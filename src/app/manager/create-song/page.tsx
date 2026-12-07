@@ -399,7 +399,7 @@ export default function CreateSongPage() {
       }
 
       setMessage("Your song draft and artist connections have been saved successfully.");
-      router.push(`/songs/${songData.id}`);
+      router.push(`/manager/songs/${songData.id}`);
       router.refresh();
     } catch (err) {
       const errorMessage =
@@ -1137,7 +1137,7 @@ export default function CreateSongPage() {
           <div className="flex flex-col gap-3 sm:flex-row sm:justify-end">
             <button
               type="button"
-              onClick={() => router.push("/songs")}
+              onClick={() => router.push("/manager/songs")}
               className="rounded-xl border border-[#DDE2D6] bg-white px-6 py-3 text-sm font-medium text-[#416453] hover:bg-[#F5F4EC]"
             >
               Cancel

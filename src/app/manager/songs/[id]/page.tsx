@@ -74,6 +74,8 @@ export default function SongDetailsPage() {
   const [song, setSong] = useState<Song | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [deletingSong, setDeletingSong] = useState(false);
+  const [deleteMessage, setDeleteMessage] = useState("");
   const [message, setMessage] = useState("");
   const [activeSection, setActiveSection] = useState<
     "overview" | "lyrics" | "release"
@@ -83,6 +85,7 @@ export default function SongDetailsPage() {
   const [audioLoading, setAudioLoading] = useState(true);
   const [uploading, setUploading] = useState(false);
   const [audioMessage, setAudioMessage] = useState("");
+  const [deletingTrackId, setDeletingTrackId] = useState<string | null>(null);
   const [generationName, setGenerationName] = useState("");
   const [platform, setPlatform] = useState<"suno" | "insmelo" | "other">("suno");
   const [audioNotes, setAudioNotes] = useState("");
@@ -284,6 +287,129 @@ export default function SongDetailsPage() {
     setSaving(false);
   }
 
+  async function deleteSong() {
+    if (!song || deletingSong) return;
+
+    const confirmed = window.confirm(
+      `Delete "${song.title}" permanently? This will remove the song and its uploaded recordings. This action cannot be undone.`
+    );
+    if (!confirmed) return;
+
+    setDeletingSong(true);
+    setDeleteMessage("");
+
+    // A song used by any release track must be detached from that release first.
+    const { data: releaseLinks, error: releaseLinkError } = await supabase
+      .from("release_track_sources")
+      .select("release_track_id")
+      .eq("song_id", songId)
+      .limit(1);
+
+    if (releaseLinkError) {
+      console.error("Song release-link check failed:", releaseLinkError);
+      setDeleteMessage(
+        `Could not verify whether this song is used in a release. Nothing was deleted. ${releaseLinkError.message}`
+      );
+      setDeletingSong(false);
+      return;
+    }
+
+    if (releaseLinks && releaseLinks.length > 0) {
+      setDeleteMessage(
+        "This song is linked to a release. Remove it from the release draft first, then try deleting it again."
+      );
+      setDeletingSong(false);
+      return;
+    }
+
+    // Collect storage paths before removing the database records.
+    const { data: recordings, error: recordingsError } = await supabase
+      .from("song_audio")
+      .select("id, audio_path")
+      .eq("song_id", songId);
+
+    if (recordingsError) {
+      console.error("Song recording lookup failed:", recordingsError);
+      setDeleteMessage(
+        `Could not load this song's recordings. Nothing was deleted. ${recordingsError.message}`
+      );
+      setDeletingSong(false);
+      return;
+    }
+
+    // Remove the song's artist links, if any.
+    const { error: artistLinksError } = await supabase
+      .from("song_artists")
+      .delete()
+      .eq("song_id", songId);
+
+    if (artistLinksError) {
+      console.error("Song artist-link deletion failed:", artistLinksError);
+      setDeleteMessage(
+        `Could not remove the song's artist links. Nothing else was deleted. ${artistLinksError.message}`
+      );
+      setDeletingSong(false);
+      return;
+    }
+
+    // Remove recording metadata, then the song itself.
+    const { error: audioRowsError } = await supabase
+      .from("song_audio")
+      .delete()
+      .eq("song_id", songId);
+
+    if (audioRowsError) {
+      console.error("Song recording deletion failed:", audioRowsError);
+      setDeleteMessage(
+        `Could not remove the song's recording records. The song was not deleted. ${audioRowsError.message}`
+      );
+      setDeletingSong(false);
+      return;
+    }
+
+    const { error: songDeleteError } = await supabase
+      .from("songs")
+      .delete()
+      .eq("id", songId);
+
+    if (songDeleteError) {
+      console.error("Song deletion failed:", songDeleteError);
+      setDeleteMessage(
+        `The song could not be deleted. Its recording records were removed, but the audio files have been kept. ${songDeleteError.message}`
+      );
+      setDeletingSong(false);
+      return;
+    }
+
+    // Remove only this song's audio objects. Shared artwork is deliberately untouched.
+    const audioPaths = (recordings ?? [])
+      .map((recording) => recording.audio_path)
+      .filter((path): path is string => Boolean(path));
+
+    let storageWarning = "";
+    if (audioPaths.length > 0) {
+      const { error: storageError } = await supabase.storage
+        .from("audio")
+        .remove(audioPaths);
+
+      if (storageError) {
+        console.error("Song audio storage cleanup failed:", storageError);
+        storageWarning =
+          " The song was deleted, but one or more audio files could not be removed from storage.";
+      }
+    }
+
+    if (storageWarning) {
+      setDeleteMessage(storageWarning.trim());
+      setDeletingSong(false);
+      router.push("/manager/songs");
+      return;
+    }
+
+    router.push("/manager/songs");
+    router.refresh();
+  }
+
   async function uploadAudio(file: File | null) {
     if (!file) return;
 
@@ -378,6 +504,71 @@ export default function SongDetailsPage() {
     await loadAudioTracks();
   }
 
+  async function deleteAudioTrack(track: AudioTrack) {
+    const trackName = track.generation_name || "this recording";
+    const confirmed = window.confirm(
+      `Delete "${trackName}" permanently? This will remove its audio record and uploaded file.`
+    );
+    if (!confirmed) return;
+
+    setDeletingTrackId(track.id);
+    setAudioMessage("");
+
+    // Keep recordings that are referenced by a release.
+    const { data: linkedSources, error: linkError } = await supabase
+      .from("release_track_sources")
+      .select("release_track_id")
+      .eq("song_audio_id", track.id)
+      .limit(1);
+
+    if (linkError) {
+      console.error("Recording release-link check failed:", linkError);
+      setAudioMessage(
+        `Could not verify whether this recording is used by a release: ${linkError.message}`
+      );
+      setDeletingTrackId(null);
+      return;
+    }
+
+    if (linkedSources && linkedSources.length > 0) {
+      setAudioMessage(
+        "This recording is linked to a release and cannot be deleted. Remove it from the release first."
+      );
+      setDeletingTrackId(null);
+      return;
+    }
+
+    // Remove the database row first so a failed database operation never loses the file.
+    const { error: deleteError } = await supabase
+      .from("song_audio")
+      .delete()
+      .eq("id", track.id)
+      .eq("song_id", songId);
+
+    if (deleteError) {
+      console.error("Recording delete error:", deleteError);
+      setAudioMessage(`Could not delete this recording: ${deleteError.message}`);
+      setDeletingTrackId(null);
+      return;
+    }
+
+    const { error: storageError } = await supabase.storage
+      .from("audio")
+      .remove([track.audio_path]);
+
+    if (storageError) {
+      console.error("Audio file cleanup error:", storageError);
+      setAudioMessage(
+        "The recording was removed from the list, but its stored audio file could not be deleted. You may need to remove that file from Storage."
+      );
+    } else {
+      setAudioMessage("Recording deleted successfully.");
+    }
+
+    await loadAudioTracks();
+    setDeletingTrackId(null);
+  }
+
   if (loading) {
     return (
       <main className="min-h-screen bg-[#f5f8f4] p-8 text-[#496454]">
@@ -431,13 +622,24 @@ export default function SongDetailsPage() {
               </p>
             </div>
 
-            <button
-              onClick={saveSong}
-              disabled={saving}
-              className="rounded-xl bg-[#315d48] px-6 py-3 text-sm font-medium text-white shadow-sm transition hover:bg-[#244b39] disabled:opacity-60"
-            >
-              {saving ? "Saving..." : "Save Changes"}
-            </button>
+            <div className="flex flex-wrap items-center gap-3">
+              <button
+                type="button"
+                onClick={deleteSong}
+                disabled={deletingSong || saving}
+                className="rounded-xl border border-[#e6c9c2] bg-white px-5 py-3 text-sm font-medium text-[#a14f43] transition hover:bg-[#fff5f2] disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                {deletingSong ? "Deleting..." : "Delete Song"}
+              </button>
+              <button
+                type="button"
+                onClick={saveSong}
+                disabled={saving || deletingSong}
+                className="rounded-xl bg-[#315d48] px-6 py-3 text-sm font-medium text-white shadow-sm transition hover:bg-[#244b39] disabled:opacity-60"
+              >
+                {saving ? "Saving..." : "Save Changes"}
+              </button>
+            </div>
           </div>
         </div>
 
@@ -856,15 +1058,25 @@ export default function SongDetailsPage() {
                       </p>
                     </div>
 
-                    {!track.is_selected_final && (
+                    <div className="flex flex-wrap items-center gap-2">
+                      {!track.is_selected_final && (
+                        <button
+                          type="button"
+                          onClick={() => void markAsFinal(track.id)}
+                          className="rounded-lg border border-[#cbdccf] px-3 py-2 text-xs font-medium text-[#496454] transition hover:bg-[#f0f6f0]"
+                        >
+                          Set as final
+                        </button>
+                      )}
                       <button
                         type="button"
-                        onClick={() => void markAsFinal(track.id)}
-                        className="rounded-lg border border-[#cbdccf] px-3 py-2 text-xs font-medium text-[#496454] transition hover:bg-[#f0f6f0]"
+                        onClick={() => void deleteAudioTrack(track)}
+                        disabled={deletingTrackId === track.id}
+                        className="rounded-lg border border-[#e7c9c1] px-3 py-2 text-xs font-semibold text-[#a34f42] transition hover:bg-[#fff1ed] disabled:cursor-not-allowed disabled:opacity-50"
                       >
-                        Set as final
+                        {deletingTrackId === track.id ? "Deleting..." : "Delete"}
                       </button>
-                    )}
+                    </div>
                   </div>
 
                   {track.notes && (
@@ -892,6 +1104,13 @@ export default function SongDetailsPage() {
             </div>
           )}
         </section>
+
+        {/* Delete feedback */}
+        {deleteMessage && (
+          <div className="mt-5 rounded-xl border border-[#e6c9c2] bg-[#fff5f2] px-5 py-4 text-sm text-[#8f4b40]">
+            {deleteMessage}
+          </div>
+        )}
 
         {/* Save feedback */}
         {message && (
