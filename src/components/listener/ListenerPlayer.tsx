@@ -123,6 +123,11 @@ export default function ListenerPlayer() {
       setExpanded(true);
       isLoadingSelectionRef.current = true;
 
+      // A newly selected track starts in the paused state until the browser
+      // confirms that audio is actually playing.
+      if (typeof navigator !== "undefined" && "mediaSession" in navigator) {
+        navigator.mediaSession.playbackState = "paused";
+      }
       audio.src = nextTrack.audioUrl;
       audio.load();
 
@@ -203,12 +208,29 @@ export default function ListenerPlayer() {
     const onTimeUpdate = () => setCurrentTime(audio.currentTime || 0);
     const onLoadedMetadata = () =>
       setDuration(Number.isFinite(audio.duration) ? audio.duration : 0);
-    const onPlay = () => {
+    // "play" fires before audio is necessarily audible. Wait for "playing"
+    // before updating the UI or reporting playback to iOS.
+    const onPlay = () => setPlayError("");
+    const onPlaying = () => {
       setIsPlaying(true);
       setPlayError("");
+      if (typeof navigator !== "undefined" && "mediaSession" in navigator) {
+        navigator.mediaSession.playbackState = "playing";
+      }
     };
-    const onPause = () => setIsPlaying(false);
-    const onEnded = () => playNext(true);
+    const onPause = () => {
+      setIsPlaying(false);
+      if (typeof navigator !== "undefined" && "mediaSession" in navigator) {
+        navigator.mediaSession.playbackState = queueRef.current.length ? "paused" : "none";
+      }
+    };
+    const onEnded = () => {
+      setIsPlaying(false);
+      if (typeof navigator !== "undefined" && "mediaSession" in navigator) {
+        navigator.mediaSession.playbackState = "paused";
+      }
+      playNext(true);
+    };
     const onError = () => {
       if (audio.currentSrc) {
         setIsPlaying(false);
@@ -219,6 +241,7 @@ export default function ListenerPlayer() {
     audio.addEventListener("timeupdate", onTimeUpdate);
     audio.addEventListener("loadedmetadata", onLoadedMetadata);
     audio.addEventListener("play", onPlay);
+    audio.addEventListener("playing", onPlaying);
     audio.addEventListener("pause", onPause);
     audio.addEventListener("ended", onEnded);
     audio.addEventListener("error", onError);
@@ -227,6 +250,7 @@ export default function ListenerPlayer() {
       audio.removeEventListener("timeupdate", onTimeUpdate);
       audio.removeEventListener("loadedmetadata", onLoadedMetadata);
       audio.removeEventListener("play", onPlay);
+      audio.removeEventListener("playing", onPlaying);
       audio.removeEventListener("pause", onPause);
       audio.removeEventListener("ended", onEnded);
       audio.removeEventListener("error", onError);
@@ -314,22 +338,67 @@ export default function ListenerPlayer() {
     const registerRemoteActions = () => {
       setHandler("play", () => {
         const currentAudio = audioRef.current;
-        if (!currentAudio) return;
+        const currentTrackIndex = indexRef.current;
+        const selectedTrack = queueRef.current[currentTrackIndex];
 
-        if (
+        if (!currentAudio || !selectedTrack) return;
+
+        const resumeFrom =
           currentAudio.ended ||
           (Number.isFinite(currentAudio.duration) &&
             currentAudio.duration > 0 &&
             currentAudio.currentTime >= currentAudio.duration)
-        ) {
-          currentAudio.currentTime = 0;
-          setCurrentTime(0);
-        }
+            ? 0
+            : currentAudio.currentTime || 0;
 
-        currentAudio.play().catch((error) => {
-          console.error("Lock Screen resume failed:", error);
-          setIsPlaying(false);
-          setPlayError("iPhone could not resume playback. Reopen HANA STUDIO and press Play.");
+        // First try resuming the existing media element so playback continues
+        // from the exact paused position.
+        currentAudio.play().then(() => {
+          setPlayError("");
+        }).catch(async (error) => {
+          console.warn("Direct Lock Screen resume failed; reloading current source:", error);
+
+          // iOS Safari can leave a paused background audio element unable to
+          // resume. Reload the same track, restore its position, then play.
+          try {
+            currentAudio.pause();
+            currentAudio.src = selectedTrack.audioUrl;
+            currentAudio.load();
+
+            const restoreAndPlay = async () => {
+              currentAudio.removeEventListener("loadedmetadata", restoreAndPlay);
+              if (resumeFrom > 0 && Number.isFinite(currentAudio.duration)) {
+                currentAudio.currentTime = Math.min(resumeFrom, Math.max(0, currentAudio.duration - 0.25));
+              } else {
+                currentAudio.currentTime = 0;
+              }
+
+              try {
+                await currentAudio.play();
+                setCurrentTime(currentAudio.currentTime || 0);
+                setPlayError("");
+              } catch (retryError) {
+                console.error("Lock Screen retry failed:", retryError);
+                setIsPlaying(false);
+                setPlayError(
+                  `iPhone could not resume audio (${retryError instanceof Error ? retryError.name : "playback error"}). Reopen HANA STUDIO and press Play.`
+                );
+              }
+            };
+
+            if (currentAudio.readyState >= HTMLMediaElement.HAVE_METADATA) {
+              await restoreAndPlay();
+            } else {
+              currentAudio.addEventListener("loadedmetadata", restoreAndPlay, { once: true });
+              currentAudio.load();
+            }
+          } catch (retryError) {
+            console.error("Lock Screen recovery failed:", retryError);
+            setIsPlaying(false);
+            setPlayError(
+              `iPhone could not resume audio (${retryError instanceof Error ? retryError.name : "playback error"}).`
+            );
+          }
         });
       });
 
@@ -394,13 +463,6 @@ export default function ListenerPlayer() {
       });
     }
   }, [currentTrack]);
-
-  useEffect(() => {
-    if (typeof navigator === "undefined" || !("mediaSession" in navigator)) return;
-    const audio = audioRef.current;
-    const actualPlaying = Boolean(audio && !audio.paused && !audio.ended);
-    navigator.mediaSession.playbackState = actualPlaying ? "playing" : currentTrack ? "paused" : "none";
-  }, [isPlaying, currentTrack]);
 
   useEffect(() => {
     if (typeof navigator === "undefined" || !("mediaSession" in navigator)) return;
