@@ -310,20 +310,20 @@ export default function ListenerPlayer() {
       }
     };
 
-    setHandler("play", () => void startPlayback());
-    setHandler("pause", () => audioRef.current?.pause());
-    setHandler("previoustrack", () => playPrevious());
-    setHandler("nexttrack", () => playNext(false));
-    setHandler("seekbackward", (details) => {
-      const audio = audioRef.current;
-      if (audio) seek(Math.max(0, audio.currentTime - (details.seekOffset ?? 10)));
+    setHandler("play", () => {
+      // iOS can send Play while the media element is still marked as ended.
+      // startPlayback resets that element before calling play().
+      void startPlayback();
     });
-    setHandler("seekforward", (details) => {
+    setHandler("pause", () => {
       const audio = audioRef.current;
-      if (audio) {
-        const offset = details.seekOffset ?? 10;
-        seek(Math.min(audio.duration || audio.currentTime + offset, audio.currentTime + offset));
-      }
+      if (audio && !audio.paused) audio.pause();
+    });
+    setHandler("previoustrack", () => {
+      playPrevious();
+    });
+    setHandler("nexttrack", () => {
+      playNext(false);
     });
     setHandler("seekto", (details) => {
       if (typeof details.seekTime === "number") seek(details.seekTime);
@@ -334,8 +334,6 @@ export default function ListenerPlayer() {
       setHandler("pause", null);
       setHandler("previoustrack", null);
       setHandler("nexttrack", null);
-      setHandler("seekbackward", null);
-      setHandler("seekforward", null);
       setHandler("seekto", null);
     };
   }, [playNext, playPrevious, startPlayback]);
