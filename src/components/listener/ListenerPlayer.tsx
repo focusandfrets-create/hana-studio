@@ -296,47 +296,72 @@ export default function ListenerPlayer() {
     setCurrentTime(value);
   }
 
-  // Native controls for iOS Lock Screen / Control Center and supported
-  // Android media notifications.
+  // iOS Safari is more reliable when track actions are registered after
+  // the audio element has actually started playing, not only on component mount.
   useEffect(() => {
-    if (typeof navigator === "undefined" || !("mediaSession" in navigator)) return;
+    const audio = audioRef.current;
+    if (!audio || typeof navigator === "undefined" || !("mediaSession" in navigator)) return;
 
     const session = navigator.mediaSession;
     const setHandler = (action: MediaSessionAction, handler: MediaSessionActionHandler | null) => {
       try {
         session.setActionHandler(action, handler);
       } catch {
-        // Ignore actions that are not supported by this browser.
+        // Ignore media actions unsupported by this browser.
       }
     };
 
-    setHandler("play", () => {
-      // iOS can send Play while the media element is still marked as ended.
-      // startPlayback resets that element before calling play().
-      void startPlayback();
-    });
-    setHandler("pause", () => {
-      const audio = audioRef.current;
-      if (audio && !audio.paused) audio.pause();
-    });
-    setHandler("previoustrack", () => {
-      playPrevious();
-    });
-    setHandler("nexttrack", () => {
-      playNext(false);
-    });
-    setHandler("seekto", (details) => {
-      if (typeof details.seekTime === "number") seek(details.seekTime);
-    });
+    const registerRemoteActions = () => {
+      setHandler("play", () => {
+        const currentAudio = audioRef.current;
+        if (!currentAudio) return;
+
+        if (
+          currentAudio.ended ||
+          (Number.isFinite(currentAudio.duration) &&
+            currentAudio.duration > 0 &&
+            currentAudio.currentTime >= currentAudio.duration)
+        ) {
+          currentAudio.currentTime = 0;
+          setCurrentTime(0);
+        }
+
+        currentAudio.play().catch((error) => {
+          console.error("Lock Screen resume failed:", error);
+          setIsPlaying(false);
+          setPlayError("iPhone could not resume playback. Reopen HANA STUDIO and press Play.");
+        });
+      });
+
+      setHandler("pause", () => {
+        const currentAudio = audioRef.current;
+        if (currentAudio && !currentAudio.paused) currentAudio.pause();
+      });
+
+      setHandler("previoustrack", () => playPrevious());
+      setHandler("nexttrack", () => playNext(false));
+
+      setHandler("seekto", (details) => {
+        const currentAudio = audioRef.current;
+        if (currentAudio && typeof details.seekTime === "number") {
+          currentAudio.currentTime = details.seekTime;
+          setCurrentTime(details.seekTime);
+        }
+      });
+    };
+
+    audio.addEventListener("playing", registerRemoteActions);
+    if (!audio.paused && !audio.ended) registerRemoteActions();
 
     return () => {
+      audio.removeEventListener("playing", registerRemoteActions);
       setHandler("play", null);
       setHandler("pause", null);
       setHandler("previoustrack", null);
       setHandler("nexttrack", null);
       setHandler("seekto", null);
     };
-  }, [playNext, playPrevious, startPlayback]);
+  }, [playNext, playPrevious]);
 
   // Publish the current track and cover art to the operating system player.
   useEffect(() => {
@@ -372,7 +397,9 @@ export default function ListenerPlayer() {
 
   useEffect(() => {
     if (typeof navigator === "undefined" || !("mediaSession" in navigator)) return;
-    navigator.mediaSession.playbackState = isPlaying ? "playing" : currentTrack ? "paused" : "none";
+    const audio = audioRef.current;
+    const actualPlaying = Boolean(audio && !audio.paused && !audio.ended);
+    navigator.mediaSession.playbackState = actualPlaying ? "playing" : currentTrack ? "paused" : "none";
   }, [isPlaying, currentTrack]);
 
   useEffect(() => {
