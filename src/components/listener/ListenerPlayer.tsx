@@ -258,12 +258,32 @@ export default function ListenerPlayer() {
     repeatRef.current = repeatMode;
   }, [repeatMode]);
 
+  const startPlayback = useCallback(async () => {
+    const audio = audioRef.current;
+    if (!audio || !queueRef.current[indexRef.current]) return;
+
+    // Restart the current song when Play is pressed after it has ended.
+    if (audio.ended || (Number.isFinite(audio.duration) && audio.duration > 0 && audio.currentTime >= audio.duration)) {
+      audio.currentTime = 0;
+      setCurrentTime(0);
+    }
+
+    try {
+      await audio.play();
+      setPlayError("");
+    } catch (error) {
+      console.error("Listener playback could not start:", error);
+      setIsPlaying(false);
+      setPlayError("Playback could not start. Tap Play again to retry.");
+    }
+  }, []);
+
   function togglePlayback() {
     const audio = audioRef.current;
     if (!audio || !currentTrack) return;
 
     if (audio.paused) {
-      void audio.play().catch(() => setPlayError("Playback could not start. Please try again."));
+      void startPlayback();
     } else {
       audio.pause();
     }
@@ -275,6 +295,102 @@ export default function ListenerPlayer() {
     audio.currentTime = value;
     setCurrentTime(value);
   }
+
+  // Native controls for iOS Lock Screen / Control Center and supported
+  // Android media notifications.
+  useEffect(() => {
+    if (typeof navigator === "undefined" || !("mediaSession" in navigator)) return;
+
+    const session = navigator.mediaSession;
+    const setHandler = (action: MediaSessionAction, handler: MediaSessionActionHandler | null) => {
+      try {
+        session.setActionHandler(action, handler);
+      } catch {
+        // Ignore actions that are not supported by this browser.
+      }
+    };
+
+    setHandler("play", () => void startPlayback());
+    setHandler("pause", () => audioRef.current?.pause());
+    setHandler("previoustrack", () => playPrevious());
+    setHandler("nexttrack", () => playNext(false));
+    setHandler("seekbackward", (details) => {
+      const audio = audioRef.current;
+      if (audio) seek(Math.max(0, audio.currentTime - (details.seekOffset ?? 10)));
+    });
+    setHandler("seekforward", (details) => {
+      const audio = audioRef.current;
+      if (audio) {
+        const offset = details.seekOffset ?? 10;
+        seek(Math.min(audio.duration || audio.currentTime + offset, audio.currentTime + offset));
+      }
+    });
+    setHandler("seekto", (details) => {
+      if (typeof details.seekTime === "number") seek(details.seekTime);
+    });
+
+    return () => {
+      setHandler("play", null);
+      setHandler("pause", null);
+      setHandler("previoustrack", null);
+      setHandler("nexttrack", null);
+      setHandler("seekbackward", null);
+      setHandler("seekforward", null);
+      setHandler("seekto", null);
+    };
+  }, [playNext, playPrevious, startPlayback]);
+
+  // Publish the current track and cover art to the operating system player.
+  useEffect(() => {
+    if (typeof navigator === "undefined" || !("mediaSession" in navigator)) return;
+
+    const session = navigator.mediaSession;
+    if (!currentTrack) {
+      session.metadata = null;
+      session.playbackState = "none";
+      return;
+    }
+
+    if ("MediaMetadata" in window) {
+      const artwork = currentTrack.artworkUrl
+        ? [
+            { src: currentTrack.artworkUrl, sizes: "96x96" },
+            { src: currentTrack.artworkUrl, sizes: "128x128" },
+            { src: currentTrack.artworkUrl, sizes: "192x192" },
+            { src: currentTrack.artworkUrl, sizes: "256x256" },
+            { src: currentTrack.artworkUrl, sizes: "384x384" },
+            { src: currentTrack.artworkUrl, sizes: "512x512" },
+          ]
+        : [];
+
+      session.metadata = new MediaMetadata({
+        title: currentTrack.title,
+        artist: currentTrack.artist,
+        album: "HANA STUDIO",
+        artwork,
+      });
+    }
+  }, [currentTrack]);
+
+  useEffect(() => {
+    if (typeof navigator === "undefined" || !("mediaSession" in navigator)) return;
+    navigator.mediaSession.playbackState = isPlaying ? "playing" : currentTrack ? "paused" : "none";
+  }, [isPlaying, currentTrack]);
+
+  useEffect(() => {
+    if (typeof navigator === "undefined" || !("mediaSession" in navigator)) return;
+    if (!duration || !Number.isFinite(duration)) return;
+
+    try {
+      navigator.mediaSession.setPositionState({
+        duration,
+        playbackRate: audioRef.current?.playbackRate || 1,
+        position: Math.min(currentTime, duration),
+      });
+    } catch {
+      // Position state is not available in every browser.
+    }
+  }, [currentTime, duration]);
 
   function cycleRepeat() {
     setRepeatMode((mode) =>
