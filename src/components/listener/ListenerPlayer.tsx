@@ -334,38 +334,57 @@ export default function ListenerPlayer() {
     };
 
     const registerRemoteActions = () => {
-      setHandler("play", () => {
+      setHandler("play", async () => {
         const currentAudio = audioRef.current;
         if (!currentAudio || !queueRef.current[indexRef.current]) return;
 
-        // iOS can report the media element as playing while its audio output
-        // is silent. A plain play() then becomes a no-op. Force a fresh
-        // pause/play transition, preserving the current position.
+        // Preserve the current position. If iOS/Safari has left the element
+        // in a silent "playing" state, complete a real pause transition
+        // before requesting playback again.
         try {
-          if (!currentAudio.paused && !currentAudio.ended) {
-            currentAudio.pause();
-          }
-
-          if (currentAudio.ended ||
-              (Number.isFinite(currentAudio.duration) &&
-               currentAudio.duration > 0 &&
-               currentAudio.currentTime >= currentAudio.duration)) {
+          if (
+            currentAudio.ended ||
+            (Number.isFinite(currentAudio.duration) &&
+              currentAudio.duration > 0 &&
+              currentAudio.currentTime >= currentAudio.duration)
+          ) {
             currentAudio.currentTime = 0;
             setCurrentTime(0);
           }
 
-          void currentAudio.play().then(() => {
-            setPlayError("");
-          }).catch((error) => {
-            console.error("Lock Screen resume failed:", error);
-            setIsPlaying(false);
-            setPlayError(
-              `iPhone could not resume audio (${error instanceof Error ? error.name : "playback error"}).`
-            );
-          });
+          if (!currentAudio.paused) {
+            await new Promise<void>((resolve) => {
+              let settled = false;
+
+              const finishPause = () => {
+                if (settled) return;
+                settled = true;
+                currentAudio.removeEventListener("pause", finishPause);
+                window.clearTimeout(fallbackTimer);
+                resolve();
+              };
+
+              const fallbackTimer = window.setTimeout(finishPause, 350);
+              currentAudio.addEventListener("pause", finishPause, { once: true });
+              currentAudio.pause();
+
+              // Some Safari states report paused immediately without
+              // dispatching a new pause event.
+              if (currentAudio.paused) finishPause();
+            });
+          }
+
+          await currentAudio.play();
+          setPlayError("");
         } catch (error) {
-          console.error("Lock Screen resume error:", error);
+          console.error("Lock Screen resume failed:", error);
           setIsPlaying(false);
+          if (typeof navigator !== "undefined" && "mediaSession" in navigator) {
+            navigator.mediaSession.playbackState = "paused";
+          }
+          setPlayError(
+            `iPhone could not resume audio (${error instanceof Error ? error.name : "playback error"}). Reopen HANA STUDIO and press Play.`
+          );
         }
       });
 

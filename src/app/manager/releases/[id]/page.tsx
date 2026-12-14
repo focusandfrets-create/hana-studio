@@ -376,6 +376,37 @@ export default function ReleaseEditorPage() {
     setSaving(false);
   }
 
+  async function changeReleaseType(nextType: Release["release_type"]) {
+    if (!release || nextType === release.release_type) return;
+
+    if (nextType === "Single" && tracks.length > 1) {
+      setMessage(
+        "This release has multiple tracks. Remove all but one track before changing it to Single."
+      );
+      return;
+    }
+
+    setSaving(true);
+    setMessage("");
+
+    const { error } = await supabase
+      .from("published_releases")
+      .update({
+        release_type: nextType,
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", release.id);
+
+    if (error) {
+      setMessage("Could not change release type: " + error.message);
+    } else {
+      setRelease({ ...release, release_type: nextType });
+      setMessage(`Release type changed to ${nextType}.`);
+    }
+
+    setSaving(false);
+  }
+
   async function saveArtwork() {
     if (!release) return;
 
@@ -431,35 +462,23 @@ export default function ReleaseEditorPage() {
     0
   );
 
-  // Singles must contain exactly one track. EPs and Albums can contain
-  // multiple tracks, but every track must still point to its selected final
-  // recording in Song Library.
-  const hasValidTrackCount =
-    tracks.length > 0 &&
-    (release.release_type !== "Single" || tracks.length === 1);
-
-  const allTracksHaveFinalRecordings =
-    tracks.length > 0 &&
-    tracks.every((track) =>
-      finalAudio.some(
+  const hasOneFinalTrack =
+    tracks.length === 1 &&
+    Boolean(
+      finalAudio.find(
         (audio) =>
-          audio.song_id === track.source?.song_id &&
-          audio.id === track.source?.song_audio_id &&
+          audio.song_id === tracks[0]?.source?.song_id &&
+          audio.id === tracks[0]?.source?.song_audio_id &&
           audio.is_selected_final
       )
     );
 
-  const hasValidArtwork = Boolean(
-    selectedArtwork &&
-    artworks.some((artwork) => artwork.image_path === selectedArtwork)
-  );
-
   const isReleaseReady = Boolean(
     release.title.trim() &&
     release.artist_names?.some((name) => name.trim()) &&
-    hasValidTrackCount &&
-    allTracksHaveFinalRecordings &&
-    hasValidArtwork
+    hasOneFinalTrack &&
+    selectedArtwork &&
+    artworks.some((artwork) => artwork.image_path === selectedArtwork)
   );
 
 
@@ -485,9 +504,26 @@ export default function ReleaseEditorPage() {
               </h1>
               <p className="mt-2 text-sm text-white/45">
                 {release.artist_names?.join(", ") || "Artist not specified"}
-                {" · "}
-                {release.release_type}
               </p>
+              <div className="mt-4 flex flex-wrap items-center gap-3">
+                <label htmlFor="release-type" className="text-xs font-medium text-white/50">
+                  Release type
+                </label>
+                <select
+                  id="release-type"
+                  value={release.release_type}
+                  disabled={saving}
+                  onChange={(event) =>
+                    void changeReleaseType(event.target.value as Release["release_type"])
+                  }
+                  className="rounded-lg border border-white/10 bg-[#10221d] px-3 py-2 text-sm text-white outline-none transition focus:border-emerald-500 disabled:opacity-50"
+                >
+                  <option value="Single">Single</option>
+                  <option value="EP">EP</option>
+                  <option value="Album">Album</option>
+                </select>
+                <span className="text-xs text-white/35">Changes are saved automatically.</span>
+              </div>
             </div>
 
             <span className="w-fit rounded-full bg-amber-400/10 px-3 py-1.5 text-xs text-amber-300">
@@ -520,17 +556,7 @@ export default function ReleaseEditorPage() {
         ? "bg-emerald-400/10 text-emerald-300"
         : "bg-amber-400/10 text-amber-300"
     }`}>
-      {isReleaseReady
-        ? "Ready to publish"
-        : !hasValidTrackCount
-          ? release.release_type === "Single" && tracks.length > 1
-            ? "A Single can contain only one track"
-            : "Add at least one track"
-          : !allTracksHaveFinalRecordings
-            ? "Check final recordings"
-            : !hasValidArtwork
-              ? "Choose cover artwork"
-              : "Complete release details"}
+      {isReleaseReady ? "Ready to publish" : "Choose a song and artwork"}
     </span>
   </div>
 
