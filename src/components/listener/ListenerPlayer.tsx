@@ -123,8 +123,7 @@ export default function ListenerPlayer() {
       setExpanded(true);
       isLoadingSelectionRef.current = true;
 
-      // A newly selected track starts in the paused state until the browser
-      // confirms that audio is actually playing.
+      // A newly selected track remains paused until the browser confirms playback.
       if (typeof navigator !== "undefined" && "mediaSession" in navigator) {
         navigator.mediaSession.playbackState = "paused";
       }
@@ -208,8 +207,7 @@ export default function ListenerPlayer() {
     const onTimeUpdate = () => setCurrentTime(audio.currentTime || 0);
     const onLoadedMetadata = () =>
       setDuration(Number.isFinite(audio.duration) ? audio.duration : 0);
-    // "play" fires before audio is necessarily audible. Wait for "playing"
-    // before updating the UI or reporting playback to iOS.
+    // "play" is only a request; "playing" confirms that playback has started.
     const onPlay = () => setPlayError("");
     const onPlaying = () => {
       setIsPlaying(true);
@@ -338,68 +336,37 @@ export default function ListenerPlayer() {
     const registerRemoteActions = () => {
       setHandler("play", () => {
         const currentAudio = audioRef.current;
-        const currentTrackIndex = indexRef.current;
-        const selectedTrack = queueRef.current[currentTrackIndex];
+        if (!currentAudio || !queueRef.current[indexRef.current]) return;
 
-        if (!currentAudio || !selectedTrack) return;
-
-        const resumeFrom =
-          currentAudio.ended ||
-          (Number.isFinite(currentAudio.duration) &&
-            currentAudio.duration > 0 &&
-            currentAudio.currentTime >= currentAudio.duration)
-            ? 0
-            : currentAudio.currentTime || 0;
-
-        // First try resuming the existing media element so playback continues
-        // from the exact paused position.
-        currentAudio.play().then(() => {
-          setPlayError("");
-        }).catch(async (error) => {
-          console.warn("Direct Lock Screen resume failed; reloading current source:", error);
-
-          // iOS Safari can leave a paused background audio element unable to
-          // resume. Reload the same track, restore its position, then play.
-          try {
+        // iOS can report the media element as playing while its audio output
+        // is silent. A plain play() then becomes a no-op. Force a fresh
+        // pause/play transition, preserving the current position.
+        try {
+          if (!currentAudio.paused && !currentAudio.ended) {
             currentAudio.pause();
-            currentAudio.src = selectedTrack.audioUrl;
-            currentAudio.load();
+          }
 
-            const restoreAndPlay = async () => {
-              currentAudio.removeEventListener("loadedmetadata", restoreAndPlay);
-              if (resumeFrom > 0 && Number.isFinite(currentAudio.duration)) {
-                currentAudio.currentTime = Math.min(resumeFrom, Math.max(0, currentAudio.duration - 0.25));
-              } else {
-                currentAudio.currentTime = 0;
-              }
+          if (currentAudio.ended ||
+              (Number.isFinite(currentAudio.duration) &&
+               currentAudio.duration > 0 &&
+               currentAudio.currentTime >= currentAudio.duration)) {
+            currentAudio.currentTime = 0;
+            setCurrentTime(0);
+          }
 
-              try {
-                await currentAudio.play();
-                setCurrentTime(currentAudio.currentTime || 0);
-                setPlayError("");
-              } catch (retryError) {
-                console.error("Lock Screen retry failed:", retryError);
-                setIsPlaying(false);
-                setPlayError(
-                  `iPhone could not resume audio (${retryError instanceof Error ? retryError.name : "playback error"}). Reopen HANA STUDIO and press Play.`
-                );
-              }
-            };
-
-            if (currentAudio.readyState >= HTMLMediaElement.HAVE_METADATA) {
-              await restoreAndPlay();
-            } else {
-              currentAudio.addEventListener("loadedmetadata", restoreAndPlay, { once: true });
-              currentAudio.load();
-            }
-          } catch (retryError) {
-            console.error("Lock Screen recovery failed:", retryError);
+          void currentAudio.play().then(() => {
+            setPlayError("");
+          }).catch((error) => {
+            console.error("Lock Screen resume failed:", error);
             setIsPlaying(false);
             setPlayError(
-              `iPhone could not resume audio (${retryError instanceof Error ? retryError.name : "playback error"}).`
+              `iPhone could not resume audio (${error instanceof Error ? error.name : "playback error"}).`
             );
-          }
-        });
+          });
+        } catch (error) {
+          console.error("Lock Screen resume error:", error);
+          setIsPlaying(false);
+        }
       });
 
       setHandler("pause", () => {

@@ -431,23 +431,35 @@ export default function ReleaseEditorPage() {
     0
   );
 
-  const hasOneFinalTrack =
-    tracks.length === 1 &&
-    Boolean(
-      finalAudio.find(
+  // Singles must contain exactly one track. EPs and Albums can contain
+  // multiple tracks, but every track must still point to its selected final
+  // recording in Song Library.
+  const hasValidTrackCount =
+    tracks.length > 0 &&
+    (release.release_type !== "Single" || tracks.length === 1);
+
+  const allTracksHaveFinalRecordings =
+    tracks.length > 0 &&
+    tracks.every((track) =>
+      finalAudio.some(
         (audio) =>
-          audio.song_id === tracks[0]?.source?.song_id &&
-          audio.id === tracks[0]?.source?.song_audio_id &&
+          audio.song_id === track.source?.song_id &&
+          audio.id === track.source?.song_audio_id &&
           audio.is_selected_final
       )
     );
 
+  const hasValidArtwork = Boolean(
+    selectedArtwork &&
+    artworks.some((artwork) => artwork.image_path === selectedArtwork)
+  );
+
   const isReleaseReady = Boolean(
     release.title.trim() &&
     release.artist_names?.some((name) => name.trim()) &&
-    hasOneFinalTrack &&
-    selectedArtwork &&
-    artworks.some((artwork) => artwork.image_path === selectedArtwork)
+    hasValidTrackCount &&
+    allTracksHaveFinalRecordings &&
+    hasValidArtwork
   );
 
 
@@ -498,7 +510,9 @@ export default function ReleaseEditorPage() {
       </p>
       <h2 className="mt-2 text-xl font-semibold">Publish this release</h2>
       <p className="mt-1 text-sm text-white/45">
-        Choose one song and its cover artwork. We’ll handle the rest.
+        {release.release_type === "Single"
+          ? "Choose one song and its cover artwork. We’ll handle the rest."
+          : "Add your tracks and choose the release cover artwork. We’ll handle the rest."}
       </p>
     </div>
     <span className={`w-fit rounded-full px-3 py-1.5 text-xs ${
@@ -506,7 +520,17 @@ export default function ReleaseEditorPage() {
         ? "bg-emerald-400/10 text-emerald-300"
         : "bg-amber-400/10 text-amber-300"
     }`}>
-      {isReleaseReady ? "Ready to publish" : "Choose a song and artwork"}
+      {isReleaseReady
+        ? "Ready to publish"
+        : !hasValidTrackCount
+          ? release.release_type === "Single" && tracks.length > 1
+            ? "A Single can contain only one track"
+            : "Add at least one track"
+          : !allTracksHaveFinalRecordings
+            ? "Check final recordings"
+            : !hasValidArtwork
+              ? "Choose cover artwork"
+              : "Complete release details"}
     </span>
   </div>
 
