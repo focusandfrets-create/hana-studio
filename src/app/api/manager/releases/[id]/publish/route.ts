@@ -303,13 +303,6 @@ export async function POST(
     );
   }
 
-  if (tracks.length !== 1) {
-    return NextResponse.json(
-      { error: "This simple publishing flow currently supports one song at a time." },
-      { status: 400 }
-    );
-  }
-
   if (
     tracks.some(
       (track, index) =>
