@@ -14,6 +14,8 @@ type Release = {
   release_type: "Single" | "EP" | "Album";
   release_date: string | null;
   artwork_path: string | null;
+  is_published: boolean;
+  published_at: string | null;
 };
 
 type Song = {
@@ -208,6 +210,33 @@ export default function ReleaseEditorPage() {
   useEffect(() => {
     void loadEditor();
   }, [loadEditor]);
+
+  // Keep the Draft/Published badge in sync if this release changes elsewhere
+  // (including the publishing API or another open Manager tab).
+  useEffect(() => {
+    const channel = supabase
+      .channel(`release-status-${releaseId}`)
+      .on(
+        "postgres_changes",
+        {
+          event: "UPDATE",
+          schema: "public",
+          table: "published_releases",
+          filter: `id=eq.${releaseId}`,
+        },
+        (payload) => {
+          const updated = payload.new as Partial<Release>;
+          setRelease((current) =>
+            current ? { ...current, ...updated } : current
+          );
+        }
+      )
+      .subscribe();
+
+    return () => {
+      void supabase.removeChannel(channel);
+    };
+  }, [releaseId, supabase]);
 
   const availableSongs = songs.filter((song) => {
     const matchesSearch =
@@ -462,24 +491,50 @@ export default function ReleaseEditorPage() {
     0
   );
 
-  const hasOneFinalTrack =
-    tracks.length === 1 &&
-    Boolean(
-      finalAudio.find(
-        (audio) =>
-          audio.song_id === tracks[0]?.source?.song_id &&
-          audio.id === tracks[0]?.source?.song_audio_id &&
-          audio.is_selected_final
-      )
+  // A Single must have exactly one track. EPs and Albums may contain
+  // multiple tracks; every included track must link to its selected final audio.
+  const hasValidTrackCount =
+    tracks.length > 0 &&
+    (release.release_type !== "Single" || tracks.length === 1);
+
+  const tracksMissingFinalRecording = tracks.filter((track) => {
+    if (!track.source?.song_id || !track.source?.song_audio_id) return true;
+
+    return !finalAudio.some(
+      (audio) =>
+        audio.song_id === track.source?.song_id &&
+        audio.id === track.source?.song_audio_id &&
+        audio.is_selected_final
     );
+  });
+
+  const allTracksHaveFinalRecordings =
+    tracks.length > 0 && tracksMissingFinalRecording.length === 0;
+
+  const hasValidArtwork = Boolean(
+    selectedArtwork &&
+    artworks.some((artwork) => artwork.image_path === selectedArtwork)
+  );
 
   const isReleaseReady = Boolean(
     release.title.trim() &&
     release.artist_names?.some((name) => name.trim()) &&
-    hasOneFinalTrack &&
-    selectedArtwork &&
-    artworks.some((artwork) => artwork.image_path === selectedArtwork)
+    hasValidTrackCount &&
+    allTracksHaveFinalRecordings &&
+    hasValidArtwork
   );
+
+  const readinessMessage = !hasValidTrackCount
+    ? release.release_type === "Single" && tracks.length > 1
+      ? "A Single can contain only one track."
+      : "Add at least one track."
+    : !allTracksHaveFinalRecordings
+      ? `Check final recordings for: ${tracksMissingFinalRecording.map((track) => track.title).join(", ")}.`
+      : !hasValidArtwork
+        ? "Choose cover artwork."
+        : !release.title.trim() || !release.artist_names?.some((name) => name.trim())
+          ? "Complete the release title and artist information."
+          : "Ready to publish.";
 
 
   return (
@@ -526,8 +581,14 @@ export default function ReleaseEditorPage() {
               </div>
             </div>
 
-            <span className="w-fit rounded-full bg-amber-400/10 px-3 py-1.5 text-xs text-amber-300">
-              Draft — not public
+            <span
+              className={`w-fit rounded-full px-3 py-1.5 text-xs ${
+                release.is_published
+                  ? "bg-emerald-400/10 text-emerald-300"
+                  : "bg-amber-400/10 text-amber-300"
+              }`}
+            >
+              {release.is_published ? "Published — public" : "Draft — not public"}
             </span>
           </div>
         </header>
@@ -556,7 +617,7 @@ export default function ReleaseEditorPage() {
         ? "bg-emerald-400/10 text-emerald-300"
         : "bg-amber-400/10 text-amber-300"
     }`}>
-      {isReleaseReady ? "Ready to publish" : "Choose a song and artwork"}
+      {isReleaseReady ? "Ready to publish" : readinessMessage}
     </span>
   </div>
 
